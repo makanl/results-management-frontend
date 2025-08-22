@@ -363,22 +363,10 @@ const DashboardPage: React.FC = () => {
               <p className="text-gray-600 text-base">Visual summary of your assigned courses and results.</p>
             </div>
             {/* Digital Stat Cards for Lecturers */}
-            <div className="grid grid-cols-2 md:grid-cols-4 gap-8 mb-8">
+            <div className="grid grid-cols-2 md:grid-cols-2 gap-8 mb-8">
               <div className="backdrop-blur-xl bg-blue-50/80 border border-blue-200 rounded-2xl shadow-lg p-8 flex flex-col items-center justify-center min-h-[120px]">
                 <span className="text-4xl font-extrabold text-blue-600 drop-shadow-lg">{courses.length}</span>
                 <span className="text-gray-600 text-base mt-3 tracking-wide">Total Courses</span>
-              </div>
-              <div className="backdrop-blur-xl bg-green-50/80 border border-green-200 rounded-2xl shadow-lg p-8 flex flex-col items-center justify-center min-h-[120px]">
-                <span className="text-4xl font-extrabold text-green-600 drop-shadow-lg">
-                  {courses.reduce((total, course) => total + (course.student_count || 0), 0)}
-                </span>
-                <span className="text-gray-600 text-base mt-3 tracking-wide">Total Students</span>
-              </div>
-              <div className="backdrop-blur-xl bg-purple-50/80 border border-purple-200 rounded-2xl shadow-lg p-8 flex flex-col items-center justify-center min-h-[120px]">
-                <span className="text-4xl font-extrabold text-purple-600 drop-shadow-lg">
-                  {courses.filter(course => course.student_count && course.student_count > 0).length}
-                </span>
-                <span className="text-gray-600 text-base mt-3 tracking-wide">Active Courses</span>
               </div>
               <div className="backdrop-blur-xl bg-orange-50/80 border border-orange-200 rounded-2xl shadow-lg p-8 flex flex-col items-center justify-center min-h-[120px]">
                 <span className="text-4xl font-extrabold text-orange-600 drop-shadow-lg">

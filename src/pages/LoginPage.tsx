@@ -63,10 +63,18 @@ const LoginPage: React.FC = () => {
           });
         } else {
           console.log('Setting up 2FA verification mode - user already has 2FA configured');
+          console.log('=== DEBUG: Storing temp_user_id ===');
+          console.log('response.data.user_id:', response.data.user_id);
+          console.log('response.data.user_id type:', typeof response.data.user_id);
+          console.log('response.data.user_id.toString():', response.data.user_id.toString());
+          
           // 2FA verification required - user already has 2FA set up
           setRequiresTwoFactor(true);
           // Store user ID temporarily for 2FA verification
           localStorage.setItem('temp_user_id', response.data.user_id.toString());
+          
+          console.log('=== DEBUG: After storing temp_user_id ===');
+          console.log('localStorage.getItem("temp_user_id"):', localStorage.getItem('temp_user_id'));
         }
       } else {
         // Direct login (shouldn't happen with new API, but handle just in case)

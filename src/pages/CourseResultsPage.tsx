@@ -70,11 +70,16 @@ const CourseResultsPage: React.FC = () => {
   const [reasonOpen, setReasonOpen] = useState(false);
   const [submitConfirmationOpen, setSubmitConfirmationOpen] = useState(false);
   const [validationErrors, setValidationErrors] = useState<{[key: number]: string}>({});
-  const [caConfig, setCaConfig] = useState({
-    ca1Max: 20,
-    ca2Max: 20,
-    ca3Max: 20,
-    ca4Max: 20
+  const [caConfig, setCaConfig] = useState<{
+    ca1Max: number | null;
+    ca2Max: number | null;
+    ca3Max: number | null;
+    ca4Max: number | null;
+  }>({
+    ca1Max: null,
+    ca2Max: null,
+    ca3Max: null,
+    ca4Max: null
   });
   const [caConfigLoaded, setCaConfigLoaded] = useState(false);
   const [caConfigSaving, setCaConfigSaving] = useState(false);
@@ -118,22 +123,33 @@ const CourseResultsPage: React.FC = () => {
       if (response.data.results && response.data.results.length > 0) {
         // Use the first available configuration
         const config = response.data.results[0];
-        console.log('Using CA configuration:', config);
+        console.log('Raw CA configuration from backend:', config);
+        console.log('Individual CA max values:', {
+          ca_slot1_max: config.ca_slot1_max,
+          ca_slot2_max: config.ca_slot2_max,
+          ca_slot3_max: config.ca_slot3_max,
+          ca_slot4_max: config.ca_slot4_max
+        });
+        
+        const totalCA = (config.ca_slot1_max || 0) + (config.ca_slot2_max || 0) + (config.ca_slot3_max || 0) + (config.ca_slot4_max || 0);
+        console.log('Total CA max from backend:', totalCA);
+        
         setCaConfig({
-          ca1Max: config.ca_slot1_max || 20,
-          ca2Max: config.ca_slot2_max || 20,
-          ca3Max: config.ca_slot3_max || 20,
-          ca4Max: config.ca_slot4_max || 20
+          ca1Max: config.ca_slot1_max,
+          ca2Max: config.ca_slot2_max,
+          ca3Max: config.ca_slot3_max,
+          ca4Max: config.ca_slot4_max
         });
         setCaConfigId(config.id);
         setCaConfigLoaded(true);
         setCaConfigSaved(true); // Mark as saved since it's from API
         console.log('CA configuration loaded successfully:', {
-          ca1Max: config.ca_slot1_max || 20,
-          ca2Max: config.ca_slot2_max || 20,
-          ca3Max: config.ca_slot3_max || 20,
-          ca4Max: config.ca_slot4_max || 20
+          ca1Max: config.ca_slot1_max,
+          ca2Max: config.ca_slot2_max,
+          ca3Max: config.ca_slot3_max,
+          ca4Max: config.ca_slot4_max
         });
+        console.log('Total CA max after setting state:', totalCA);
       } else {
         // No configuration found, use defaults
         console.log('No CA configuration found, using defaults');
@@ -150,6 +166,23 @@ const CourseResultsPage: React.FC = () => {
 
   // Function to handle CA configuration changes
   const handleCAConfigChange = (field: keyof typeof caConfig, value: number) => {
+    // Calculate what the total would be with this change
+    const currentTotal = (caConfig.ca1Max || 0) + (caConfig.ca2Max || 0) + (caConfig.ca3Max || 0) + (caConfig.ca4Max || 0);
+    const newTotal = currentTotal - (caConfig[field] || 0) + value;
+    
+    // Check if this change would exceed the 40 total limit
+    if (newTotal > 40) {
+      setCaConfigMessage({ 
+        type: 'error', 
+        text: `Setting ${field} to ${value} would make total CA maximum ${newTotal}, which exceeds the limit of 40.` 
+      });
+      // Don't apply the change
+      return;
+    }
+    
+    // Clear any previous error messages
+    setCaConfigMessage(null);
+    
     setCaConfig(prev => ({
       ...prev,
       [field]: value
@@ -176,6 +209,13 @@ const CourseResultsPage: React.FC = () => {
       return;
     }
 
+    // Validate that total CA max doesn't exceed 40
+    const totalCA = (caConfig.ca1Max || 0) + (caConfig.ca2Max || 0) + (caConfig.ca3Max || 0) + (caConfig.ca4Max || 0);
+    if (totalCA > 40) {
+      setCaConfigMessage({ type: 'error', text: `Total CA maximum (${totalCA}) cannot exceed 40. Please adjust the individual CA max values.` });
+      return;
+    }
+
     try {
       setCaConfigSaving(true);
       
@@ -186,6 +226,9 @@ const CourseResultsPage: React.FC = () => {
         ca_slot3_max: caConfig.ca3Max,
         ca_slot4_max: caConfig.ca4Max
       };
+
+      console.log('Saving CA configuration:', configData);
+      console.log('Total CA max:', totalCA);
 
       // Update the configuration via PATCH
       await api.patch(`/result-system/ca_max/${caConfigId}/`, configData);
@@ -205,8 +248,8 @@ const CourseResultsPage: React.FC = () => {
     }
   };
 
-  // Function to validate CA scores for a student
-  const validateCAScores = (student: Student): string | null => {
+  // Function to validate all scores for a student (CA + Exam)
+  const validateStudentScores = (student: Student): string | null => {
     // Don't validate until CA configuration is loaded
     if (!caConfigLoaded) {
       return null;
@@ -216,28 +259,32 @@ const CourseResultsPage: React.FC = () => {
     const ca2 = student.ca2 || 0;
     const ca3 = student.ca3 || 0;
     const ca4 = student.ca4 || 0;
+    const exam = student.exam || 0;
     
     const totalCA = ca1 + ca2 + ca3 + ca4;
     
-    // Calculate the maximum total CA based on configuration
-    
     // Check individual CA limits
-    if (ca1 > caConfig.ca1Max) {
-      return `CA1 score (${ca1}) exceeds maximum allowed (${caConfig.ca1Max}).`;
+    if (ca1 > (caConfig.ca1Max || 0)) {
+      return `CA1 score (${ca1}) exceeds maximum allowed (${caConfig.ca1Max || 0}).`;
     }
-    if (ca2 > caConfig.ca2Max) {
-      return `CA2 score (${ca2}) exceeds maximum allowed (${caConfig.ca2Max}).`;
+    if (ca2 > (caConfig.ca2Max || 0)) {
+      return `CA2 score (${ca2}) exceeds maximum allowed (${caConfig.ca2Max || 0}).`;
     }
-    if (ca3 > caConfig.ca3Max) {
-      return `CA3 score (${ca3}) exceeds maximum allowed (${caConfig.ca3Max}).`;
+    if (ca3 > (caConfig.ca3Max || 0)) {
+      return `CA3 score (${ca3}) exceeds maximum allowed (${caConfig.ca3Max || 0}).`;
     }
-    if (ca4 > caConfig.ca4Max) {
-      return `CA4 score (${ca4}) exceeds maximum allowed (${caConfig.ca4Max}).`;
+    if (ca4 > (caConfig.ca4Max || 0)) {
+      return `CA4 score (${ca4}) exceeds maximum allowed (${caConfig.ca4Max || 0}).`;
     }
     
     // Total CA must not exceed 40
     if (totalCA > 40) {
       return `Continuous Assessment total (${totalCA}) exceeds maximum allowed (40). Please adjust the scores.`;
+    }
+    
+    // Exam score must not exceed 60
+    if (exam > 60) {
+      return `Exam score (${exam}) exceeds maximum allowed (60). Please adjust the score.`;
     }
     
     return null;
@@ -249,7 +296,7 @@ const CourseResultsPage: React.FC = () => {
     let isValid = true;
     
     students.forEach(student => {
-      const error = validateCAScores(student);
+      const error = validateStudentScores(student);
       if (error) {
         errors[student.id] = error;
         isValid = false;
@@ -522,7 +569,7 @@ const CourseResultsPage: React.FC = () => {
               // Validate the updated student's CA scores and calculate totals
         const updatedStudent = updatedStudents.find(s => s.id === studentId);
         if (updatedStudent) {
-          const error = validateCAScores(updatedStudent);
+          const error = validateStudentScores(updatedStudent);
           
           // Calculate total score and grade
           const ca1 = updatedStudent.ca1 || 0;
@@ -1032,16 +1079,27 @@ const CourseResultsPage: React.FC = () => {
             <>
               <div className="mb-4 p-4 bg-blue-50 border border-blue-200 rounded-lg">
                 <div className="text-sm text-blue-800">
-                  <strong>Current Configuration:</strong> CA1: {caConfig.ca1Max}, CA2: {caConfig.ca2Max}, CA3: {caConfig.ca3Max}, CA4: {caConfig.ca4Max}
+                  <strong>Current Configuration:</strong> CA1: {caConfig.ca1Max || 'Loading...'}, CA2: {caConfig.ca2Max || 'Loading...'}, CA3: {caConfig.ca3Max || 'Loading...'}, CA4: {caConfig.ca4Max || 'Loading...'}
                 </div>
                 <div className="mt-1 text-xs text-blue-700">
-                  Total CA Maximum: <span className="font-semibold">{caConfig.ca1Max + caConfig.ca2Max + caConfig.ca3Max + caConfig.ca4Max}</span>
+                  Total CA Maximum: <span className="font-semibold">
+                    {caConfig.ca1Max && caConfig.ca2Max && caConfig.ca3Max && caConfig.ca4Max 
+                      ? (caConfig.ca1Max + caConfig.ca2Max + caConfig.ca3Max + caConfig.ca4Max)
+                      : 'Loading...'
+                    }
+                  </span>
+                  <span className="ml-2 text-orange-600">
+                    (Target: 40)
+                  </span>
                 </div>
                 {caConfigSaved && (
                   <div className="mt-2 text-xs text-green-700">
                     ✓ Configuration loaded from backend
                   </div>
                 )}
+                <div className="mt-2 text-xs text-blue-600">
+                  <strong>Note:</strong> The sum of all CA max values must equal 40. Adjust individual values below.
+                </div>
               </div>
               
               {/* Sample Students Notice for DROs */}
@@ -1053,59 +1111,76 @@ const CourseResultsPage: React.FC = () => {
                 </div>
               )}
           
-          <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
+                    <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
             <div className="space-y-2">
               <label className="block text-sm font-medium text-gray-700">CA1 Max Score</label>
               <input
                 type="number"
                 min="0"
-                max="40"
-                value={caConfig.ca1Max}
-                    onChange={(e) => handleCAConfigChange("ca1Max", parseInt(e.target.value) || 0)}
+                max={40 - ((caConfig.ca2Max || 0) + (caConfig.ca3Max || 0) + (caConfig.ca4Max || 0))}
+                value={caConfig.ca1Max || ''}
+                onChange={(e) => handleCAConfigChange("ca1Max", parseInt(e.target.value) || 0)}
                 className="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-transparent [appearance:textfield] [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none"
               />
+              <div className="text-xs text-gray-500">
+                Max: {40 - ((caConfig.ca2Max || 0) + (caConfig.ca3Max || 0) + (caConfig.ca4Max || 0))}
+              </div>
             </div>
             
-            <div className="space-y-2">
+                        <div className="space-y-2">
               <label className="block text-sm font-medium text-gray-700">CA2 Max Score</label>
               <input
                 type="number"
                 min="0"
-                max="40"
-                value={caConfig.ca2Max}
-                    onChange={(e) => handleCAConfigChange("ca2Max", parseInt(e.target.value) || 0)}
+                max={40 - ((caConfig.ca1Max || 0) + (caConfig.ca3Max || 0) + (caConfig.ca4Max || 0))}
+                value={caConfig.ca2Max || ''}
+                onChange={(e) => handleCAConfigChange("ca2Max", parseInt(e.target.value) || 0)}
                 className="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-transparent [appearance:textfield] [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none"
               />
+              <div className="text-xs text-gray-500">
+                Max: {40 - ((caConfig.ca1Max || 0) + (caConfig.ca3Max || 0) + (caConfig.ca4Max || 0))}
+              </div>
             </div>
             
-            <div className="space-y-2">
+                        <div className="space-y-2">
               <label className="block text-sm font-medium text-gray-700">CA3 Max Score</label>
               <input
                 type="number"
                 min="0"
-                max="40"
-                value={caConfig.ca3Max}
-                    onChange={(e) => handleCAConfigChange("ca3Max", parseInt(e.target.value) || 0)}
+                max={40 - ((caConfig.ca1Max || 0) + (caConfig.ca2Max || 0) + (caConfig.ca4Max || 0))}
+                value={caConfig.ca3Max || ''}
+                onChange={(e) => handleCAConfigChange("ca3Max", parseInt(e.target.value) || 0)}
                 className="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-transparent [appearance:textfield] [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none"
               />
+              <div className="text-xs text-gray-500">
+                Max: {40 - ((caConfig.ca1Max || 0) + (caConfig.ca2Max || 0) + (caConfig.ca4Max || 0))}
+              </div>
             </div>
             
-            <div className="space-y-2">
+                        <div className="space-y-2">
               <label className="block text-sm font-medium text-gray-700">CA4 Max Score</label>
               <input
                 type="number"
                 min="0"
-                max="40"
-                value={caConfig.ca4Max}
-                    onChange={(e) => handleCAConfigChange("ca4Max", parseInt(e.target.value) || 0)}
+                max={40 - ((caConfig.ca1Max || 0) + (caConfig.ca2Max || 0) + (caConfig.ca3Max || 0))}
+                value={caConfig.ca4Max || ''}
+                onChange={(e) => handleCAConfigChange("ca4Max", parseInt(e.target.value) || 0)}
                 className="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-transparent [appearance:textfield] [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none"
               />
+              <div className="text-xs text-gray-500">
+                Max: {40 - ((caConfig.ca1Max || 0) + (caConfig.ca2Max || 0) + (caConfig.ca3Max || 0))}
+              </div>
             </div>
           </div>
           
               <div className="mt-4 p-4 bg-gray-50 rounded-lg">
                 <div className="text-sm text-gray-700">
-                  Total CA Maximum: <span className="font-semibold">{caConfig.ca1Max + caConfig.ca2Max + caConfig.ca3Max + caConfig.ca4Max}</span>
+                  Total CA Maximum: <span className="font-semibold">
+                    {caConfig.ca1Max && caConfig.ca2Max && caConfig.ca3Max && caConfig.ca4Max 
+                      ? (caConfig.ca1Max + caConfig.ca2Max + caConfig.ca3Max + caConfig.ca4Max)
+                      : 'Loading...'
+                    }
+                  </span>
                 </div>
                 <div className="mt-1">
                   <span className="text-sm font-semibold text-green-600">
@@ -1314,11 +1389,11 @@ const CourseResultsPage: React.FC = () => {
                         <input
                           type="number"
                           min="0"
-                          max={caConfig.ca1Max}
-                          value={student.ca1 ?? ""}
+                                                      max={caConfigLoaded && caConfig.ca1Max ? caConfig.ca1Max : ""}
+                          value={student.ca1 !== null && student.ca1 !== undefined ? String(student.ca1) : ""}
                           onChange={(e) => handleScoreChange(student.id, "ca1", e.target.value)}
-                            disabled={user?.is_co || !permissions.canEdit}
-                            className={`w-16 text-center border border-gray-300 rounded-md px-2 py-1 focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-transparent [appearance:textfield] [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none ${
+                          disabled={user?.is_co || !permissions.canEdit}
+                          className={`w-16 text-center border border-gray-300 rounded-md px-2 py-1 focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-transparent [appearance:textfield] [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none ${
                               user?.is_co || !permissions.canEdit 
                                 ? 'bg-gray-100 text-gray-500 cursor-not-allowed' 
                                 : 'bg-white text-gray-800'
@@ -1331,7 +1406,7 @@ const CourseResultsPage: React.FC = () => {
                         <input
                           type="number"
                           min="0"
-                          max={caConfig.ca2Max}
+                                                      max={caConfigLoaded && caConfig.ca2Max ? caConfig.ca2Max : ""}
                           value={student.ca2 ?? ""}
                           onChange={(e) => handleScoreChange(student.id, "ca2", e.target.value)}
                             disabled={user?.is_co || !permissions.canEdit}
@@ -1348,7 +1423,7 @@ const CourseResultsPage: React.FC = () => {
                         <input
                           type="number"
                           min="0"
-                          max={caConfig.ca3Max}
+                                                      max={caConfigLoaded && caConfig.ca3Max ? caConfig.ca3Max : ""}
                           value={student.ca3 ?? ""}
                           onChange={(e) => handleScoreChange(student.id, "ca3", e.target.value)}
                             disabled={user?.is_co || !permissions.canEdit}
@@ -1365,7 +1440,7 @@ const CourseResultsPage: React.FC = () => {
                         <input
                           type="number"
                           min="0"
-                          max={caConfig.ca4Max}
+                                                      max={caConfigLoaded && caConfig.ca4Max ? caConfig.ca4Max : ""}
                           value={student.ca4 ?? ""}
                           onChange={(e) => handleScoreChange(student.id, "ca4", e.target.value)}
                             disabled={user?.is_co || !permissions.canEdit}

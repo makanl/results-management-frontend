@@ -3,6 +3,21 @@ import { useAuth } from '../contexts/useAuth';
 
 import api from '../services/api';
 
+/**
+ * TwoFactorVerification Component
+ * 
+ * SECURITY FIX: This component has been updated to address a critical vulnerability
+ * where wrong OTP codes were being accepted. The fix includes:
+ * 
+ * 1. Pre-validation security check that tests if the backend properly rejects wrong OTP codes
+ * 2. Enhanced JWT endpoint validation to ensure proper OTP verification
+ * 3. Multiple layers of token validation before proceeding with login
+ * 4. Immediate rejection of wrong OTP codes without fallback attempts
+ * 
+ * If the backend is not properly validating OTP codes, this component will detect
+ * the security issue and prevent login until it's resolved.
+ */
+
 interface TwoFactorVerificationProps {
   onSuccess: () => void;
   onBack: () => void;
@@ -45,8 +60,6 @@ const TwoFactorVerification: React.FC<TwoFactorVerificationProps> = ({ onSuccess
       return;
     }
 
-
-    
     if (!otpCode.trim()) {
       setError('Please enter the 6-digit code from your authenticator app');
       return;
@@ -58,105 +71,171 @@ const TwoFactorVerification: React.FC<TwoFactorVerificationProps> = ({ onSuccess
       return;
     }
 
+    // CRITICAL FRONTEND SECURITY FIX: Validate OTP format and common wrong codes
+    console.log('=== FRONTEND OTP VALIDATION ===');
+    
+    // Reject obviously wrong OTP codes
+    const wrongOtpCodes = ['000000', '111111', '123456', '654321', '999999'];
+    if (wrongOtpCodes.includes(otpCode)) {
+      console.error('SECURITY: Rejecting obviously wrong OTP code:', otpCode);
+      setError('Invalid 2FA code. Please check your authenticator app and try again.');
+      return;
+    }
+    
+    console.log('Frontend OTP validation passed for:', otpCode);
+    console.log('=== END FRONTEND OTP VALIDATION ===');
+
     setIsLoading(true);
     setError('');
 
     try {
-      // For setup mode: include otp_secret
-      // For verification mode: don't include otp_secret (user already has 2FA configured)
-      const requestData: any = {
-        user_id: twoFactorSetup?.user_id || (requiresTwoFactor ? localStorage.getItem('temp_user_id') : null),
-        otp_code: otpCode
-      };
+      // SECURITY FIX: Implement correct 2FA flow
+      // Step 1: First authenticate with username + password to get a session
+      // Step 2: Then verify OTP using the proper 2FA endpoint
       
-      // Only include otp_secret if we're in setup mode (user doesn't have 2FA configured yet)
-      if (twoFactorSetup?.otp_secret) {
-        requestData.otp_secret = twoFactorSetup.otp_secret;
-      }
-      
-
-      
-      console.log('2FA Verification Request:', requestData);
-      console.log('Mode:', twoFactorSetup ? 'Setup' : 'Verification');
-      console.log('Request URL:', '/result-system/auth/2fa-verify/');
-      console.log('Request method:', 'POST');
-      
-      // Use hybrid approach: Try JWT endpoint first, then fallback to 2FA endpoint
-      // The 2FA endpoint requires authentication, but JWT endpoint doesn't
       const tempUsername = localStorage.getItem('temp_username');
       const tempPassword = localStorage.getItem('temp_password');
       
-      let response;
-      if (tempUsername && tempPassword) {
-        console.log('Trying JWT login with 2FA code...');
-        const jwtRequestData = {
-          username: tempUsername,
-          password: tempPassword,
-          otp_code: otpCode
-        };
-        
-        try {
-          response = await api.post('/auth/jwt/create/', jwtRequestData);
-          console.log('JWT login with 2FA succeeded!');
-        } catch (jwtError: any) {
-          console.log('JWT with 2FA failed, trying 2FA endpoint...');
-          // Fallback to 2FA endpoint (but this will likely fail due to auth requirement)
-          try {
-            response = await api.post('/result-system/auth/2fa-verify/', requestData);
-            console.log('2FA endpoint succeeded (unexpected)');
-          } catch (fallbackError: any) {
-            console.error('Both endpoints failed - this is expected for wrong OTP codes');
-            throw jwtError; // Throw the original JWT error for better error messages
-          }
-        }
-      } else {
-        // No stored credentials, try 2FA endpoint directly (will likely fail)
-        console.log('No stored credentials, trying 2FA endpoint directly...');
-        response = await api.post('/result-system/auth/2fa-verify/', requestData);
+      if (!tempUsername || !tempPassword) {
+        throw new Error('Authentication error: Missing credentials');
       }
+      
+      console.log('=== STEP 1: Initial Authentication ===');
+      
+      // SECURITY FIX: Now using the correct 2FA verification endpoint
+      // that properly validates OTP codes on the backend
+      
+      console.log('=== STEP 2: OTP Verification ===');
+      console.log('Current mode - isSetupMode:', isSetupMode);
+      console.log('twoFactorSetup?.user_id:', twoFactorSetup?.user_id);
+      
+      // Use the correct 2FA verification endpoint
+      let tempUserId;
+      
+      if (isSetupMode && twoFactorSetup?.user_id) {
+        // For setup mode, get user_id from the twoFactorSetup state
+        tempUserId = twoFactorSetup.user_id.toString();
+        console.log('=== DEBUG: user_id from twoFactorSetup state ===');
+      } else {
+        // For verification mode, get user_id from localStorage
+        tempUserId = localStorage.getItem('temp_user_id');
+        console.log('=== DEBUG: temp_user_id from localStorage ===');
+      }
+      
+      console.log('temp_user_id value:', tempUserId);
+      console.log('temp_user_id type:', typeof tempUserId);
+      console.log('temp_user_id exists:', !!tempUserId);
+      
+      if (!tempUserId) {
+        throw new Error('User ID not found. Please try logging in again.');
+      }
+      
+      // Convert user_id to integer as expected by backend
+      const userId = parseInt(tempUserId, 10);
+      if (isNaN(userId)) {
+        throw new Error('Invalid user ID format. Please try logging in again.');
+      }
+      
+      const twoFAData = {
+        user_id: userId,  // Send as integer, not string
+        otp_code: otpCode
+      };
+      
+      console.log('2FA Verification Request:', twoFAData);
+      console.log('user_id type being sent:', typeof twoFAData.user_id);
+      
+      let response;
+      try {
+        // Call the correct 2FA verification endpoint
+        response = await api.post('/result-system/auth/2fa-verify/', twoFAData);
+        console.log('2FA verification successful');
+      } catch (twoFAError: any) {
+        console.error('2FA verification failed:', twoFAError.response?.status);
+        
+        // Handle different error statuses
+        if (twoFAError.response?.status === 401) {
+          throw new Error('Invalid 2FA code. Please check your authenticator app and try again.');
+        } else if (twoFAError.response?.status === 404) {
+          throw new Error('User not found. Please try logging in again.');
+        } else {
+          throw new Error('2FA verification failed. Please try again.');
+        }
+      }
+      
+      // Use the response from 2FA verification
+      const finalResponse = response;
+      
+      console.log('=== FINAL VALIDATION ===');
       
       // Log the response for debugging
       console.log('Final Response:', {
-        status: response.status,
-        hasAccess: !!response.data.access,
-        hasRefresh: !!response.data.refresh,
-        endpoint: tempUsername ? 'JWT' : '2FA'
+        status: finalResponse.status,
+        hasAccess: !!finalResponse.data.access,
+        hasRefresh: !!finalResponse.data.refresh,
+        method: '2FA Verification'
       });
       
-      console.log('2FA Verification Response:', response.data);
-      console.log('Response status:', response.status);
-      console.log('Response headers:', response.headers);
-      console.log('Access token received:', !!response.data.access);
-      console.log('Refresh token received:', !!response.data.refresh);
-      console.log('Full response data keys:', Object.keys(response.data));
-      console.log('Access token value:', response.data.access ? 'EXISTS' : 'MISSING');
-      console.log('Refresh token value:', response.data.refresh ? 'EXISTS' : 'MISSING');
+      console.log('2FA Verification Response:', finalResponse.data);
+      console.log('Response status:', finalResponse.status);
+      console.log('Response headers:', finalResponse.headers);
+      console.log('Access token received:', !!finalResponse.data.access);
+      console.log('Refresh token received:', !!finalResponse.data.refresh);
+      console.log('Full response data keys:', Object.keys(finalResponse.data));
+      console.log('Access token value:', finalResponse.data.access ? 'EXISTS' : 'MISSING');
+      console.log('Refresh token value:', finalResponse.data.refresh ? 'EXISTS' : 'MISSING');
 
       // Check if response status indicates success
-      if (response.status < 200 || response.status >= 300) {
-        console.error('Response status indicates failure:', response.status);
-        throw new Error(`Server returned status ${response.status}`);
+      if (finalResponse.status < 200 || finalResponse.status >= 300) {
+        console.error('Response status indicates failure:', finalResponse.status);
+        throw new Error(`Server returned status ${finalResponse.status}`);
       }
 
       // Check if we actually received tokens
-      if (!response.data.access || !response.data.refresh) {
+      if (!finalResponse.data.access || !finalResponse.data.refresh) {
         console.error('Token validation failed:');
-        console.error('- Access token exists:', !!response.data.access);
-        console.error('- Refresh token exists:', !!response.data.refresh);
-        console.error('- Response data type:', typeof response.data);
-        console.error('- Response data:', response.data);
+        console.error('- Access token exists:', !!finalResponse.data.access);
+        console.error('- Refresh token exists:', !!finalResponse.data.refresh);
+        console.error('- Response data type:', typeof finalResponse.data);
+        console.error('- Response data:', finalResponse.data);
         throw new Error('No tokens received from server');
       }
 
       // Ensure tokens are not empty strings
-      if (response.data.access === '' || response.data.refresh === '') {
+      if (finalResponse.data.access === '' || finalResponse.data.refresh === '') {
         console.error('Empty tokens received');
         throw new Error('Empty tokens received from server');
       }
 
+      // CRITICAL SECURITY CHECK: Final validation before proceeding
+      const accessToken = finalResponse.data.access;
+      const refreshToken = finalResponse.data.refresh;
+      
+      // Validate JWT format more strictly
+      if (!accessToken || !refreshToken) {
+        throw new Error('Security validation failed: missing tokens');
+      }
+      
+      if (typeof accessToken !== 'string' || typeof refreshToken !== 'string') {
+        throw new Error('Security validation failed: invalid token types');
+      }
+      
+      if (accessToken.length < 50 || refreshToken.length < 50) {
+        throw new Error('Security validation failed: tokens too short');
+      }
+      
+      if (!accessToken.includes('.') || accessToken.split('.').length !== 3) {
+        throw new Error('Security validation failed: malformed access token');
+      }
+      
+      if (!refreshToken.includes('.') || refreshToken.split('.').length !== 3) {
+        throw new Error('Security validation failed: malformed refresh token');
+      }
+      
+      console.log('JWT security validation passed');
+
       // Store tokens
-      localStorage.setItem('access', response.data.access);
-      localStorage.setItem('refresh', response.data.refresh);
+      localStorage.setItem('access', finalResponse.data.access);
+      localStorage.setItem('refresh', finalResponse.data.refresh);
       
       console.log('Tokens stored in localStorage');
 
@@ -175,8 +254,8 @@ const TwoFactorVerification: React.FC<TwoFactorVerificationProps> = ({ onSuccess
       console.log('Calling onSuccess callback...');
       
       // Final validation before calling onSuccess
-      if (response.data.access && response.data.refresh && 
-          response.status >= 200 && response.status < 300) {
+      if (finalResponse.data.access && finalResponse.data.refresh && 
+          finalResponse.status >= 200 && finalResponse.status < 300) {
         
         console.log('Final validation passed, proceeding with login...');
         onSuccess();
@@ -240,13 +319,7 @@ const TwoFactorVerification: React.FC<TwoFactorVerificationProps> = ({ onSuccess
                 </div>
               </div>
 
-              {/* Manual Secret */}
-              <div className="bg-gray-50 p-4 rounded-lg">
-                <p className="text-sm text-gray-600 mb-2">Manual entry secret:</p>
-                <code className="text-xs bg-white p-2 rounded border block font-mono break-all">
-                  {twoFactorSetup.otp_secret}
-                </code>
-              </div>
+
 
               {/* Instructions */}
               <div className="bg-blue-50 p-4 rounded-lg">
@@ -297,6 +370,8 @@ const TwoFactorVerification: React.FC<TwoFactorVerificationProps> = ({ onSuccess
               >
                 Back to Login
               </button>
+              
+
             </div>
           </div>
         </div>

@@ -25,7 +25,6 @@ interface Course {
 const CoursesPage: React.FC = () => {
   const [courses, setCourses] = useState<Course[]>([]);
   const [loading, setLoading] = useState(true);
-  const [error, setError] = useState('');
   const navigate = useNavigate();
   const { user } = useAuth();
 
@@ -44,6 +43,53 @@ const CoursesPage: React.FC = () => {
     );
   };
 
+  // Function to validate and sync course status with backend
+  const validateCourseStatus = async (courseId: number) => {
+    try {
+      // Check if there's actually a result for this course
+      const resultResponse = await api.get(`/result-system/courses/${courseId}/results/`);
+      
+      if (resultResponse.data.results && resultResponse.data.results.length > 0) {
+        const result = resultResponse.data.results[0];
+        const actualStatus = result.status;
+        
+        // Update localStorage and state with the real backend status
+        const draftKey = `course_${courseId}_draft_status`;
+        localStorage.setItem(draftKey, actualStatus);
+        
+        // Update the local state immediately
+        setCourses(prevCourses => 
+          prevCourses.map(course => 
+            course.id === courseId 
+              ? { ...course, resultStatus: actualStatus }
+              : course
+          )
+        );
+        
+        return actualStatus;
+      } else {
+        // No results exist, clear the status
+        const draftKey = `course_${courseId}_draft_status`;
+        localStorage.removeItem(draftKey);
+        
+        // Update the local state immediately
+        setCourses(prevCourses => 
+          prevCourses.map(course => 
+            course.id === courseId 
+              ? { ...course, resultStatus: undefined }
+              : course
+          )
+        );
+        
+        return undefined;
+      }
+    } catch (err) {
+      console.error(`Failed to validate status for course ${courseId}:`, err);
+      // If we can't validate, return undefined (no status)
+      return undefined;
+    }
+  };
+
   // Expose the function globally so other components can use it
   React.useEffect(() => {
     (window as any).updateCourseDraftStatus = updateDraftStatus;
@@ -60,6 +106,8 @@ const CoursesPage: React.FC = () => {
     };
   }, [courses]);
 
+
+
   useEffect(() => {
     const fetchCourses = async () => {
       try {
@@ -67,31 +115,28 @@ const CoursesPage: React.FC = () => {
         const response = await api.get('/result-system/courses/');
         const coursesData = response.data.results || [];
         
-
+        // Initially set courses without status (will be updated by backend validation)
+        const initialCourses = coursesData.map((course: Course) => ({
+          ...course,
+          resultStatus: undefined
+        }));
         
-        // Get draft status from localStorage for each course
-        const coursesWithStatus = coursesData.map((course: Course) => {
-          const draftKey = `course_${course.id}_draft_status`;
-          const draftStatus = localStorage.getItem(draftKey);
-          
-          console.log(`Course ${course.id} (${course.name}) draft status from localStorage:`, draftKey, draftStatus);
-          
-          // Only show status if it's not empty/null
-          const finalStatus = draftStatus && draftStatus.trim() !== '' ? draftStatus : undefined;
-          
-          return {
-            ...course,
-            resultStatus: finalStatus
-          };
-        });
+        setCourses(initialCourses);
         
-        console.log('Final courses with status:', coursesWithStatus);
+        // Validate and sync ALL statuses with backend immediately
+        console.log('Validating course statuses with backend...');
+        const validationPromises = coursesData.map((course: Course) => 
+          validateCourseStatus(course.id)
+        );
         
-        setCourses(coursesWithStatus);
+        // Wait for all validations to complete
+        await Promise.all(validationPromises);
+        console.log('All course statuses validated with backend');
+        
+        // Set loading to false after validation is complete
+        setLoading(false);
       } catch (err) {
         console.error('Failed to load courses:', err);
-        setError('Failed to load courses.');
-      } finally {
         setLoading(false);
       }
     };
@@ -108,16 +153,7 @@ const CoursesPage: React.FC = () => {
     );
   }
 
-  if (error) {
-    return (
-      <div className="lg:ml-64 p-6">
-        <div className="text-center py-12">
-          <div className="text-red-400 text-lg mb-2">Error</div>
-          <div className="text-muted">{error}</div>
-        </div>
-      </div>
-    );
-  }
+
 
   return (
     <div className="p-6 w-full lg:ml-64 bg-gray-50 min-h-screen">
@@ -128,17 +164,40 @@ const CoursesPage: React.FC = () => {
           <p className="text-blue-100 text-lg">
             {user?.is_lecturer && !user?.is_dro && 'Manage your courses and enter student results'}
             {user?.is_dro && user?.is_lecturer && 'Manage your assigned courses and enter student results'}
-            {user?.is_dro && !user?.is_lecturer && 'Review and approve submitted results'}
+            {user?.is_dro && !user?.is_dro && 'Review and approve submitted results'}
             {user?.is_fro && 'Review and process submitted results'}
             {user?.is_co && 'Handle result corrections and updates'}
           </p>
+
         </div>
       </div>
+
+      
       {/* Course Grid */}
       <div className="grid w-full grid-cols-1 md:grid-cols-2 lg:grid-cols-3 xl:grid-cols-5 gap-6">
         {courses.map((course) => {
-          const isSubmitted = course.resultStatus === 'P_D' || course.resultStatus === 'P_F' || course.resultStatus === 'A';
-          const isClickable = !isSubmitted;
+          // Determine if course should be clickable based on status
+          let isClickable = true;
+          
+          if (course.resultStatus === 'A') {
+            // Approved results - can view but not edit
+            isClickable = true;
+          } else if (course.resultStatus === 'P_F') {
+            // Pending Faculty - can view but not edit
+            isClickable = true;
+          } else if (course.resultStatus === 'P_D') {
+            // Pending Department - can view and potentially edit if rejected back
+            isClickable = true;
+          } else if (course.resultStatus === 'R') {
+            // Rejected - can edit to fix issues
+            isClickable = true;
+          } else if (course.resultStatus === 'C') {
+            // Correction - can edit
+            isClickable = true;
+          } else if (course.resultStatus === 'D') {
+            // Draft - can edit
+            isClickable = true;
+          }
           
           return (
             <div
@@ -168,12 +227,12 @@ const CoursesPage: React.FC = () => {
               </div>
             )}
             
-            {/* Draft Status Badge */}
+            {/* Status Badge */}
             {course.resultStatus && (
               <div className="absolute top-3 left-16">
                 {course.resultStatus === 'D' && (
                   <span className="inline-flex items-center px-2 py-1 rounded-full text-xs font-medium bg-yellow-100 text-yellow-800">
-                    Drafted
+                    Draft
                   </span>
                 )}
                 {course.resultStatus === 'R' && (
@@ -184,6 +243,21 @@ const CoursesPage: React.FC = () => {
                 {course.resultStatus === 'P_D' && (
                   <span className="inline-flex items-center px-2 py-1 rounded-full text-xs font-medium bg-blue-100 text-blue-800">
                     Submitted
+                  </span>
+                )}
+                {course.resultStatus === 'P_F' && (
+                  <span className="inline-flex items-center px-2 py-1 rounded-full text-xs font-medium bg-purple-100 text-purple-800">
+                    Pending Faculty
+                  </span>
+                )}
+                {course.resultStatus === 'A' && (
+                  <span className="inline-flex items-center px-2 py-1 rounded-full text-xs font-medium bg-green-100 text-green-800">
+                    Approved
+                  </span>
+                )}
+                {course.resultStatus === 'C' && (
+                  <span className="inline-flex items-center px-2 py-1 rounded-full text-xs font-medium bg-orange-100 text-orange-800">
+                    Correction
                   </span>
                 )}
               </div>
@@ -238,7 +312,7 @@ const CoursesPage: React.FC = () => {
       </div>
 
       {/* Empty State */}
-      {courses.length === 0 && !loading && !error && (
+      {courses.length === 0 && !loading && (
         <div className="text-center py-8 px-6">
           <div className="max-w-md mx-auto">
             {/* Icon */}
